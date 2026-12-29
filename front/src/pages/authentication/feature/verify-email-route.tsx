@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useAuthenticateMutation } from '@/api/auth.api'
-import { AuthenticationStatus } from '@/api/api.interface'
 import { useVerifyEmail } from '@/hooks/use-verify-email'
 import { PortalLayoutWrapper } from '../components/portal-layout-wrapper'
 import PageVerifyEmail from './page-verify-email'
@@ -9,6 +8,7 @@ import {
   clearVerifyEmailContext,
   getVerifyEmailContext,
 } from './execution/verify-email-context'
+import { resolveVerifyEmailOutcome } from './verify-email-outcome'
 import { PORTAL_PAGE_TYPE } from '../constants'
 import { followServerRedirect } from '@/lib/follow-server-redirect'
 
@@ -37,6 +37,7 @@ export default function VerifyEmailRoute() {
   const {
     mutate: authenticate,
     data: authenticateData,
+    isError: authenticateRefused,
   } = useAuthenticateMutation()
   const hasTriedAuth = useRef(false)
   const hasNavigatedToSuccess = useRef(false)
@@ -71,32 +72,28 @@ export default function VerifyEmailRoute() {
   }, [state, realm_name, authenticate])
 
   // Authentication result handler. If the backend hands back a redirect
-  // URL or a follow-up required action, we honour it. Otherwise (most
-  // common case — verification just confirmed the email, no further
-  // step needed), drop the user on `/email-verified`.
+  // URL or a follow-up required action, we honour it. Otherwise (no further
+  // step needed, or the sign-in was refused), drop the user on
+  // `/email-verified`: the email itself is already confirmed.
   useEffect(() => {
-    if (!authenticateData) return
+    const outcome = resolveVerifyEmailOutcome(authenticateData, authenticateRefused)
+    if (outcome.kind === 'pending') return
 
     clearVerifyEmailContext()
 
-    if (authenticateData.url) {
-      followServerRedirect(authenticateData.url)
+    if (outcome.kind === 'redirect') {
+      followServerRedirect(outcome.url)
       return
     }
 
-    if (
-      authenticateData.status === AuthenticationStatus.RequiresActions &&
-      authenticateData.required_actions &&
-      authenticateData.required_actions.length > 0
-    ) {
-      const first = authenticateData.required_actions[0]
-      window.location.href = `/realms/${realm_name}/authentication/required-action?execution=${first.toUpperCase()}`
+    if (outcome.kind === 'required-action') {
+      window.location.href = `/realms/${realm_name}/authentication/required-action?execution=${outcome.action.toUpperCase()}`
       return
     }
 
     goToSuccess()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authenticateData, realm_name])
+  }, [authenticateData, authenticateRefused, realm_name])
 
   // Visual: the user's custom verify_email tree (if any) renders inside
   // Portal; otherwise `<PageVerifyEmail>` fallback shows the loading /
